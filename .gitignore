@@ -4,6 +4,7 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .swiftpm/
+.build/
 TestResults/
 __pycache__/
 *.pyc

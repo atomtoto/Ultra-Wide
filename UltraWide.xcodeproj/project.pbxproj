@@ -251,6 +251,7 @@
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ultra Wide";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Ultra Wide uses the camera to assemble a wide-angle photo.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Ultra Wide looks for its Ultra Wide album in Photos and adds your assembled photo to it when you ask.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Ultra Wide saves your assembled photo to Photos when you ask.";
@@ -291,6 +292,7 @@
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ultra Wide";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Ultra Wide uses the camera to assemble a wide-angle photo.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Ultra Wide looks for its Ultra Wide album in Photos and adds your assembled photo to it when you ask.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Ultra Wide saves your assembled photo to Photos when you ask.";

@@ -309,7 +309,7 @@ final class CaptureController: ObservableObject {
         // before the sweep is live must hand them back to the preview.
         var sweepIsLive = false
         defer {
-            if !sweepIsLive { Task { await self.camera.restorePreviewMetering() } }
+            if !sweepIsLive { camera.restorePreviewMetering() }
         }
         guard generation == lifecycleGeneration, status == .ready else {
             throw CancellationError()

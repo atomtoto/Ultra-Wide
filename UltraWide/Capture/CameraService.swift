@@ -264,12 +264,9 @@ final class CameraService: CameraCapturing, @unchecked Sendable {
     /// Returns focus, exposure and white balance to the live preview after a
     /// sweep failed to start. Without this, the fixed sweep settings keep the
     /// exposure slider and tap-to-focus inert until the camera is reconfigured.
-    func restorePreviewMetering() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            sessionQueue.async { [self] in
-                restorePreviewMeteringOnQueue()
-                continuation.resume()
-            }
+    func restorePreviewMetering() {
+        sessionQueue.async { [self] in
+            restorePreviewMeteringOnQueue()
         }
     }
 

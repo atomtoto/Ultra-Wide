@@ -11,7 +11,7 @@ protocol CameraCapturing: AnyObject {
     func setMeteringPoint(_ point: CGPoint) async throws
     func setExposureBias(_ value: Float) async throws -> Float
     func prepareForSweep() async throws
-    func restorePreviewMetering() async
+    func restorePreviewMetering()
     func selectVideoFrame(near motionTimestamp: TimeInterval) async throws -> SelectedVideoFrame
     func encodeSelectedFrame(_ selected: SelectedVideoFrame) async throws -> Data
     func captureSinglePhoto(to baseURL: URL, cropFactor: Double, maximumMegapixels: Int) async throws -> SinglePhotoResult

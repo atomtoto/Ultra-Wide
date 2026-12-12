@@ -789,7 +789,7 @@ private final class BufferedTestCamera: CameraCapturing {
         if exposureBlocked { await withCheckedContinuation { exposure = $0 } }
     }
     private(set) var restoreMeteringCount = 0
-    func restorePreviewMetering() async { restoreMeteringCount += 1 }
+    func restorePreviewMetering() { restoreMeteringCount += 1 }
     func unblockExposure() { exposureBlocked = false; exposure?.resume(); exposure = nil }
     func pause() { }
     func selectVideoFrame(near motionTimestamp: TimeInterval) async throws -> SelectedVideoFrame {

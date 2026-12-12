@@ -390,27 +390,43 @@ final class UltraWideCoordinator {
             }
         }
         let album = canUseAlbum ? Self.ultraWideAlbum() : nil
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                let creation = PHAssetCreationRequest.forAsset()
-                creation.addResource(with: .photo, fileURL: url, options: nil)
-                guard canUseAlbum, let placeholder = creation.placeholderForCreatedAsset else { return }
-                if let album {
-                    PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
-                } else {
-                    PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.ultraWideAlbumTitle)
-                        .addAssets([placeholder] as NSArray)
-                }
-            }
-            ui.saveState = .saved
-            ui.issue = nil
-            capture.discard()
-            synchronize()
-        } catch {
+        var stored = await Self.addPhoto(at: url, to: album, createsAlbum: canUseAlbum)
+        if !stored, canUseAlbum {
+            // A limited library can refuse the collection change while still
+            // accepting the photo. The image matters more than the album.
+            stored = await Self.addPhoto(at: url, to: nil, createsAlbum: false)
+        }
+        guard stored else {
             ui.saveState = .idle
             ui.issue = CaptureUIIssue(kind: .saveFailure,
                                       detail: String(localized: "Couldn’t save. Try again or share the image."),
                                       canRetry: true)
+            return
+        }
+        ui.saveState = .saved
+        ui.issue = nil
+        capture.discard()
+        synchronize()
+    }
+
+    private static func addPhoto(
+        at url: URL, to album: PHAssetCollection?, createsAlbum: Bool
+    ) async -> Bool {
+        let title = ultraWideAlbumTitle
+        return await withCheckedContinuation { continuation in
+            PHPhotoLibrary.shared().performChanges {
+                let creation = PHAssetCreationRequest.forAsset()
+                creation.addResource(with: .photo, fileURL: url, options: nil)
+                guard let placeholder = creation.placeholderForCreatedAsset else { return }
+                if let album {
+                    PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
+                } else if createsAlbum {
+                    PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+                        .addAssets([placeholder] as NSArray)
+                }
+            } completionHandler: { success, _ in
+                continuation.resume(returning: success)
+            }
         }
     }
 

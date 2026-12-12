@@ -40,7 +40,6 @@ struct CoverageTracker {
     func coverage(viewYaw: Double, viewPitch: Double) -> CaptureCoverage {
         CaptureCoverage(
             viewRect: footprint(yaw: viewYaw, pitch: viewPitch),
-            coveredRects: imageRects.map(reliablePart),
             fraction: fraction
         )
     }

@@ -109,15 +109,15 @@ final class CameraService: CameraCapturing, @unchecked Sendable {
         session.addOutput(photoOutput)
         let dimensions = device.activeFormat.supportedMaxPhotoDimensions
             .sorted { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
-        guard let chosen = dimensions.last(where: {
-            Int64($0.width) * Int64($0.height) <= 16_000_000
-        }) ?? dimensions.first else {
+        guard let largest = dimensions.last else {
             session.commitConfiguration()
             throw CaptureError.cameraConfigurationFailed
         }
-        photoOutput.maxPhotoDimensions = chosen
+        // The output declares the ceiling the device can reach. Each capture
+        // then asks for the size its own resolution cap can still use.
+        photoOutput.maxPhotoDimensions = largest
         photoOutput.maxPhotoQualityPrioritization = .speed
-        photoDimensions = chosen
+        photoDimensions = largest
         if let connection = output.connection(with: .video) {
             if connection.isVideoRotationAngleSupported(orientation.rotationAngle) {
                 connection.videoRotationAngle = orientation.rotationAngle
@@ -470,7 +470,12 @@ final class CameraService: CameraCapturing, @unchecked Sendable {
                 let useHEIF = photoOutput.availablePhotoCodecTypes.contains(.hevc)
                 let codec: AVVideoCodecType = useHEIF ? .hevc : .jpeg
                 let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-                settings.maxPhotoDimensions = photoDimensions
+                settings.maxPhotoDimensions = Self.captureDimensions(
+                    upTo: maximumMegapixels,
+                    cropFactor: cropFactor / activeZoomFactor,
+                    available: activeDevice?.activeFormat.supportedMaxPhotoDimensions ?? [],
+                    fallback: photoDimensions
+                )
                 settings.photoQualityPrioritization = .speed
                 settings.flashMode = .off
                 let delegate = StillPhotoDelegate { [weak self] result in
@@ -508,6 +513,30 @@ final class CameraService: CameraCapturing, @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// A sensor never reports its pixel count as a round number: a 48 MP format
+    /// delivers 8064 × 6048. Allow for that label so a chosen cap still selects
+    /// the format it names, and keep the largest one otherwise.
+    private static let resolutionLabelTolerance = 1.02
+
+    /// The capture size whose pixels the requested output can still use. A
+    /// cropped still needs more source pixels to reach the same file size, and
+    /// asking the sensor for more than the cap consumes only time and memory.
+    static func captureDimensions(
+        upTo megapixels: Int,
+        cropFactor: Double,
+        available: [CMVideoDimensions],
+        fallback: CMVideoDimensions
+    ) -> CMVideoDimensions {
+        let crop = cropFactor.isFinite ? max(1, cropFactor) : 1
+        let pixels = Double(max(1, min(megapixels, 48))) * 1_000_000
+        let cap = pixels * crop * crop * resolutionLabelTolerance
+        let sorted = available.sorted {
+            Double($0.width) * Double($0.height) < Double($1.width) * Double($1.height)
+        }
+        return sorted.last { Double($0.width) * Double($0.height) <= cap }
+            ?? sorted.first ?? fallback
     }
 
     static func writeSinglePhoto(

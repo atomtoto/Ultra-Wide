@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import UIKit
 import XCTest
@@ -105,6 +106,23 @@ final class SinglePhotoTests: XCTestCase {
         let exported = try XCTUnwrap(CGImageSourceCreateImageAtIndex(exportedSource, 0, nil))
         XCTAssertEqual(exported.width, result.pixelWidth)
         XCTAssertEqual(exported.height, result.pixelHeight)
+    }
+
+    func testCaptureSizeFollowsTheChosenCapAndTheCrop() {
+        let available = [CMVideoDimensions(width: 4032, height: 3024),
+                         CMVideoDimensions(width: 8064, height: 6048)]
+        let fallback = available[0]
+
+        XCTAssertEqual(CameraService.captureDimensions(upTo: 16, cropFactor: 1,
+            available: available, fallback: fallback).width, 4032)
+        XCTAssertEqual(CameraService.captureDimensions(upTo: 48, cropFactor: 1,
+            available: available, fallback: fallback).width, 8064)
+        XCTAssertEqual(CameraService.captureDimensions(upTo: 12, cropFactor: 2,
+            available: available, fallback: fallback).width, 8064)
+        XCTAssertEqual(CameraService.captureDimensions(upTo: 4, cropFactor: 1,
+            available: available, fallback: fallback).width, 4032)
+        XCTAssertEqual(CameraService.captureDimensions(upTo: 48, cropFactor: 1,
+            available: [], fallback: fallback).width, 4032)
     }
 
     func testPortraitOrientationIsAppliedBeforeCropping() throws {

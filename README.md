@@ -37,6 +37,7 @@ L’interface est en français et en anglais. Les textes sont gérés par des St
 - Ouvrir [UltraWide.xcodeproj](UltraWide.xcodeproj), sélectionner la cible **UltraWide** et une équipe de signature pour l’installation sur iPhone.
 - Le framework OpenCV 4.13.0 pour iPhone est fourni dans `ThirdParty/OpenCV`. Sa provenance, sa licence Apache 2.0 et la commande de préparation figurent dans [ThirdParty/OpenCV/README.md](ThirdParty/OpenCV/README.md).
 - Le simulateur permet de compiler et de lancer l’interface, mais ne peut ni capturer avec une caméra arrière physique ni exécuter l’assembleur iPhone.
+- En Debug, la vérification stricte de concurrence signale les accès partagés à vérifier ; elle est désactivée en Release et ne bloque pas la compilation.
 
 ```sh
 xcodebuild -project UltraWide.xcodeproj -scheme UltraWide \

@@ -3,8 +3,8 @@ import UIKit
 
 struct UltraWideRootView: View {
     @Bindable var model: CaptureUIModel
-    @AppStorage(AppPreferences.gridKey) private var showsGrid = false
-    @AppStorage(AppPreferences.hapticsKey) private var hapticsEnabled = true
+    @AppStorage(AppPreferences.gridKey) private var showsGrid = AppPreferences.gridDefault
+    @AppStorage(AppPreferences.hapticsKey) private var hapticsEnabled = AppPreferences.hapticsDefault
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL

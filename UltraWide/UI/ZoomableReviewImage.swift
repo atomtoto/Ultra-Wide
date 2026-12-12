@@ -26,6 +26,23 @@ enum ReviewImageDecoder {
     }
 }
 
+/// Lets the view abandon a decode that has not started yet. A detached decode
+/// cannot observe task cancellation, so the token is checked inside it.
+private final class ReviewLoadToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
 /// UIKit supplies native pinch, pan, bouncing, double-tap and zoom anchoring.
 /// The thumbnail appears immediately; decoding the source never blocks UI.
 struct ZoomableReviewImage: UIViewRepresentable {
@@ -52,6 +69,7 @@ final class ReviewImageHost: UIView, UIScrollViewDelegate {
     private let loading = UIActivityIndicatorView(style: .medium)
     private let failure = UILabel()
     private var loadTask: Task<Void, Never>?
+    private var loadToken: ReviewLoadToken?
     private var sourceURL: URL?
     private var imageSize = CGSize.zero
     private var lastViewport = CGSize.zero
@@ -109,25 +127,36 @@ final class ReviewImageHost: UIView, UIScrollViewDelegate {
         setNeedsLayout()
         guard let url else { return }
         isLoading = true
+        let token = ReviewLoadToken()
+        loadToken = token
         loadTask = Task { [weak self] in
             let decoded = await Task.detached(priority: .userInitiated) {
-                Result { try ReviewImageDecoder.read(url) }
+                // Skip a decode whose result nobody is waiting for any more: a
+                // full-resolution bitmap is hundreds of megabytes.
+                guard !token.isCancelled else {
+                    return Result<DecodedReviewImage, Error>.failure(CancellationError())
+                }
+                return Result { try ReviewImageDecoder.read(url) }
             }.value
-            guard !Task.isCancelled, let self, self.sourceURL == url else { return }
+            guard !token.isCancelled, let self, self.sourceURL == url,
+                  self.loadToken === token else { return }
             self.isLoading = false
             self.loading.stopAnimating()
             switch decoded {
             case .success(let result):
                 self.imageView.image = UIImage(cgImage: result.image)
                 self.hasFullResolutionImage = true
-            case .failure:
-                self.failure.isHidden = false
+            case .failure(let error):
+                self.failure.isHidden = error is CancellationError
             }
             self.loadTask = nil
+            self.loadToken = nil
         }
     }
 
     func cancelLoading() {
+        loadToken?.cancel()
+        loadToken = nil
         loadTask?.cancel()
         loadTask = nil
         isLoading = false

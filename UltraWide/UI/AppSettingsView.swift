@@ -4,9 +4,10 @@ struct AppSettingsView: View {
     @Bindable var model: CaptureUIModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(AppPreferences.gridKey) private var showsGrid = false
-    @AppStorage(AppPreferences.hapticsKey) private var hapticsEnabled = true
-    @AppStorage(AppPreferences.outputResolutionKey) private var outputResolution = OutputResolution.mp16.rawValue
+    @AppStorage(AppPreferences.gridKey) private var showsGrid = AppPreferences.gridDefault
+    @AppStorage(AppPreferences.hapticsKey) private var hapticsEnabled = AppPreferences.hapticsDefault
+    @AppStorage(AppPreferences.outputResolutionKey) private var outputResolution =
+        AppPreferences.outputResolutionDefault
     @State private var icons = AppIconStore()
 
     var body: some View {

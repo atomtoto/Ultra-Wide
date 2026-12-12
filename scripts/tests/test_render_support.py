@@ -11,7 +11,7 @@ class RenderSupportTests(unittest.TestCase):
     def test_culled_render_matches_all_pixels_including_bilinear_edges_and_holes(self):
         compiler = shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        include = Path(__file__).resolve().parents[1] / "UltraWide" / "Stitching"
+        include = Path(__file__).resolve().parents[2] / "UltraWide" / "Stitching"
         source = r'''
 #include "UWBlendSampling.hpp"
 #include "UWRenderSupport.hpp"

@@ -15,6 +15,9 @@ final class UltraWideCoordinator {
     private var cancellables = Set<AnyCancellable>()
     private var isAssembling = false
     private var synchronizeScheduled = false
+    private var pendingActions: [CaptureUIAction] = []
+    private var actionTask: Task<Void, Never>?
+    private var memoryWarningObserver: NSObjectProtocol?
     private var automaticAssemblyKey: String?
     private var orientationBannerActive = false
     private var lastOutputURL: URL?
@@ -33,13 +36,28 @@ final class UltraWideCoordinator {
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("UltraWideResults", isDirectory: true)
 
-    /// Photos saved from the app are added to this album in Photos.
+    /// Photos saved from the app are added to this album in Photos. The album
+    /// keeps the product name in every language, like the app itself.
     private static let ultraWideAlbumTitle = "Ultra Wide"
+
+    /// Readable names: the library and the share sheet show this string, never
+    /// the UUID that keeps temporary files unique.
+    private static let exportStamp: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return formatter
+    }()
 
     init() {
         Self.removeAbandonedFiles()
-        ui.onAction = { [weak self] action in
-            Task { @MainActor [weak self] in await self?.handle(action) }
+        ui.onAction = { [weak self] action in self?.enqueue(action) }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.capture.releaseCachedImages() }
         }
         capture.objectWillChange.sink { [weak self] in
             // Published changes arrive on the main actor, often several per
@@ -63,6 +81,28 @@ final class UltraWideCoordinator {
                             String(describing: self.capture.status)))
                     previous = now
                 }
+            }
+        }
+    }
+
+    /// Runs one action at a time. Two quick taps on the shutter would otherwise
+    /// start the same sweep twice and show a spurious "not ready" over a capture
+    /// that did start.
+    private func enqueue(_ action: CaptureUIAction) {
+        // Leaving the app must not wait behind an assembly, and intents that were
+        // only valid in the foreground must not fire on the way back.
+        if case .pause = action {
+            pendingActions.removeAll()
+            pauseImmediately()
+            return
+        }
+        pendingActions.append(action)
+        guard actionTask == nil else { return }
+        actionTask = Task { @MainActor [weak self] in
+            defer { self?.actionTask = nil }
+            while let next = self?.pendingActions.first {
+                self?.pendingActions.removeFirst()
+                await self?.handle(next)
             }
         }
     }
@@ -137,11 +177,7 @@ final class UltraWideCoordinator {
             ui.phase = .passReview
             await beginOrResumeSweep()
         case .pause:
-            cameraAdjustmentTask?.cancel()
-            pendingExposureBias = nil
-            pendingMeteringPoint = nil
-            capture.pause()
-            synchronize()
+            pauseImmediately()
         case .discard:
             resetCapture()
         case .saveToPhotos:
@@ -155,6 +191,14 @@ final class UltraWideCoordinator {
                 await preparePreview()
             }
         }
+    }
+
+    private func pauseImmediately() {
+        cameraAdjustmentTask?.cancel()
+        pendingExposureBias = nil
+        pendingMeteringPoint = nil
+        capture.pause()
+        synchronize()
     }
 
     private func applyCameraAdjustments() {
@@ -192,7 +236,9 @@ final class UltraWideCoordinator {
             synchronize()
         } catch {
             ui.isStarting = false
-            showCaptureError(error)
+            // A preparation superseded by pause or a new configuration is not a
+            // capture failure; synchronize() reports the real state.
+            if !(error is CancellationError) { showCaptureError(error) }
         }
     }
 
@@ -235,7 +281,7 @@ final class UltraWideCoordinator {
         ui.issue = nil
         ui.processingProgress = nil
         do {
-            let baseURL = try Self.makeResultsDirectory().appendingPathComponent(UUID().uuidString)
+            let baseURL = try Self.resultBaseURL()
             let result = try await capture.captureSinglePhoto(
                 to: baseURL, maximumMegapixels: AppPreferences.outputResolution().rawValue
             )
@@ -251,9 +297,11 @@ final class UltraWideCoordinator {
             ui.phase = .review
             ui.isStarting = false
         } catch {
-            ui.phase = .setup
             ui.isStarting = false
-            showCaptureError(error, fatal: false)
+            if !(error is CancellationError) {
+                ui.phase = .setup
+                showCaptureError(error, fatal: false)
+            }
             synchronize()
         }
     }
@@ -290,8 +338,7 @@ final class UltraWideCoordinator {
 
         let outputURL: URL
         do {
-            outputURL = try Self.makeResultsDirectory()
-                .appendingPathComponent("\(snapshot.sessionID.uuidString)-\(UUID().uuidString).heic")
+            outputURL = try Self.resultBaseURL().appendingPathExtension("heic")
         } catch {
             ui.processingProgress = nil
             showStitchError(error)
@@ -371,6 +418,25 @@ final class UltraWideCoordinator {
         return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: options).firstObject
     }
 
+    /// Photos and the share sheet display this name; UUIDs stay in the container.
+    private static func exportFilename(for url: URL) -> String {
+        let date = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+        return "Ultra Wide " + exportStamp.string(from: date) + "." + url.pathExtension
+    }
+
+    private static func resultBaseURL() throws -> URL {
+        let directory = try makeResultsDirectory()
+        let base = "Ultra Wide " + exportStamp.string(from: Date())
+        var candidate = directory.appendingPathComponent(base)
+        var index = 2
+        while FileManager.default.fileExists(atPath: candidate.path + ".heic")
+            || FileManager.default.fileExists(atPath: candidate.path + ".jpg") {
+            candidate = directory.appendingPathComponent("\(base) \(index)")
+            index += 1
+        }
+        return candidate
+    }
+
     private func saveToPhotos() async {
         guard let url = ui.resultURL, ui.saveState == .idle else { return }
         ui.saveState = .saving
@@ -390,11 +456,12 @@ final class UltraWideCoordinator {
             }
         }
         let album = canUseAlbum ? Self.ultraWideAlbum() : nil
-        var stored = await Self.addPhoto(at: url, to: album, createsAlbum: canUseAlbum)
+        let filename = Self.exportFilename(for: url)
+        var stored = await Self.addPhoto(at: url, named: filename, to: album, createsAlbum: canUseAlbum)
         if !stored, canUseAlbum {
             // A limited library can refuse the collection change while still
             // accepting the photo. The image matters more than the album.
-            stored = await Self.addPhoto(at: url, to: nil, createsAlbum: false)
+            stored = await Self.addPhoto(at: url, named: filename, to: nil, createsAlbum: false)
         }
         guard stored else {
             ui.saveState = .idle
@@ -409,14 +476,17 @@ final class UltraWideCoordinator {
         synchronize()
     }
 
+    /// Photos and the share sheet display `name`; UUIDs stay in the container.
     private static func addPhoto(
-        at url: URL, to album: PHAssetCollection?, createsAlbum: Bool
+        at url: URL, named name: String, to album: PHAssetCollection?, createsAlbum: Bool
     ) async -> Bool {
         let title = ultraWideAlbumTitle
         return await withCheckedContinuation { continuation in
             PHPhotoLibrary.shared().performChanges {
                 let creation = PHAssetCreationRequest.forAsset()
-                creation.addResource(with: .photo, fileURL: url, options: nil)
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = name
+                creation.addResource(with: .photo, fileURL: url, options: options)
                 guard let placeholder = creation.placeholderForCreatedAsset else { return }
                 if let album {
                     PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)

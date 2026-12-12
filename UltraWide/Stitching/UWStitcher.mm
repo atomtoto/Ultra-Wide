@@ -660,26 +660,35 @@ static bool EncodeHEIF(const uint8_t *bytes, int width, int height, NSURL *url) 
         std::vector<cv::Size> fullSizes;
         fullSizes.reserve(frameCount);
         BOOL isPortrait = NO;
+        // Built inside the pool, published outside it: an autoreleased NSError
+        // written to `error` from within @autoreleasepool dies before the caller
+        // reads it.
+        NSError *decodeFailure = nil;
         for (int i = 0; i < frameCount; ++i) {
             @autoreleasepool {
                 UWStitchFrame *frame = frames[i];
                 cv::Size fullSize = OrientedPixelSize(frame.url);
                 cv::Mat thumbnail = ReadBGR(frame.url, kThumbnailLongestSide);
                 if (fullSize.empty() || thumbnail.empty()) {
-                    if (error) *error = UWError(UWStitcherErrorUnreadableImage,
-                                                @"A captured photo could not be decoded.", @[@(i)]);
-                    return nil;
+                    decodeFailure = UWError(UWStitcherErrorUnreadableImage,
+                                            @"A captured photo could not be decoded.", @[@(i)]);
+                    continue;
                 }
                 if (i == 0) isPortrait = thumbnail.rows > thumbnail.cols;
                 if ((thumbnail.rows > thumbnail.cols) != isPortrait) {
-                    if (error) *error = UWError(UWStitcherErrorInvalidGeometry,
-                                                @"All photos in a sweep must have the same orientation.", @[@(i)]);
-                    return nil;
+                    decodeFailure = UWError(UWStitcherErrorInvalidGeometry,
+                                            @"All photos in a sweep must have the same orientation.", @[@(i)]);
+                    continue;
                 }
                 fullSizes.push_back(fullSize);
                 thumbnails.push_back(std::move(thumbnail));
             }
+            if (decodeFailure) break;
             if (!Report(progress, 0.03 + 0.12 * (i + 1) / frameCount, error)) return nil;
+        }
+        if (decodeFailure) {
+            if (error) *error = decodeFailure;
+            return nil;
         }
 
         const double aspect = targetAspectRatio > 0 ? targetAspectRatio : (isPortrait ? 0.75 : 4.0 / 3.0);
@@ -1078,6 +1087,8 @@ static bool EncodeHEIF(const uint8_t *bytes, int width, int height, NSURL *url) 
         stage = "full-resolution render";
         const size_t renderWorkers = std::max<size_t>(1, std::min<size_t>(4,
             NSProcessInfo.processInfo.activeProcessorCount));
+        // As above: the error outlives the per-frame pool that created it.
+        NSError *renderFailure = nil;
         for (size_t frameNumber = 0; frameNumber < geometry.size(); ++frameNumber) {
             @autoreleasepool {
                 const FrameGeometry &frame = geometry[frameNumber];
@@ -1093,9 +1104,9 @@ static bool EncodeHEIF(const uint8_t *bytes, int width, int height, NSURL *url) 
                 );
                 cv::Mat source = ReadBGR(frames[index].url, std::max(256, decodeSide));
                 if (source.empty()) {
-                    if (error) *error = UWError(UWStitcherErrorUnreadableImage,
-                                                @"A captured photo could not be decoded for export.", @[@(index)]);
-                    return nil;
+                    renderFailure = UWError(UWStitcherErrorUnreadableImage,
+                                            @"A captured photo could not be decoded for export.", @[@(index)]);
+                    continue;
                 }
                 source = LinearImage(source, exposureGains[frameNumber]);
                 cv::Mat H = ProjectionTransform(frame, source.size(), cropWorld.tl(), scaleX, scaleY, reusePrepared);
@@ -1172,7 +1183,12 @@ static bool EncodeHEIF(const uint8_t *bytes, int width, int height, NSURL *url) 
                     }
                 });
             }
+            if (renderFailure) break;
             if (!Report(progress, 0.50 + 0.40 * (frameNumber + 1) / geometry.size(), error)) return nil;
+        }
+        if (renderFailure) {
+            if (error) *error = renderFailure;
+            return nil;
         }
 
         // No inpainting: an incomplete pixel invalidates the export before color correction.
@@ -1254,8 +1270,12 @@ static bool EncodeHEIF(const uint8_t *bytes, int width, int height, NSURL *url) 
         outcome.reusedPreparedAlignment = reusePrepared;
         return outcome;
     } catch (const cv::Exception &exception) {
-        if (error) *error = UWError(UWStitcherErrorInvalidGeometry,
-                                    [NSString stringWithUTF8String:exception.what()], nil);
+        NSLog(@"[UltraWide Stitch] %s OpenCV exception: %s", stage.c_str(), exception.what());
+        // OpenCV raises the same type for allocation, I/O and geometry failures.
+        // Report it as an export failure with a neutral message rather than
+        // telling the photographer to sweep more steadily.
+        if (error) *error = UWError(UWStitcherErrorExportFailed,
+                                    @"Photo assembly failed on this iPhone.", nil);
         return nil;
     } catch (const std::exception &exception) {
         NSLog(@"[UltraWide Stitch] %s exception: %s", stage.c_str(), exception.what());

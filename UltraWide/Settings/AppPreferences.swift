@@ -5,12 +5,17 @@ enum AppPreferences {
     static let hapticsKey = "captureHapticsEnabled"
     static let outputResolutionKey = "outputResolutionMegapixels"
 
+    /// The defaults live here so `@AppStorage` and the readers below cannot drift.
+    static let gridDefault = false
+    static let hapticsDefault = true
+    static let outputResolutionDefault = OutputResolution.mp16.rawValue
+
     static func outputResolution(defaults: UserDefaults = .standard) -> OutputResolution {
         OutputResolution(rawValue: defaults.integer(forKey: outputResolutionKey)) ?? .mp16
     }
 
     static func hapticsEnabled(defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: hapticsKey) as? Bool ?? true
+        defaults.object(forKey: hapticsKey) as? Bool ?? hapticsDefault
     }
 }
 

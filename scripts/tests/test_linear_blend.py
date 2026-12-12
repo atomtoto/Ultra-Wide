@@ -11,7 +11,7 @@ class LinearBlendTests(unittest.TestCase):
     def test_light_energy_rounding_dense_overlaps_and_in_place_encoding(self):
         compiler = shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        include = Path(__file__).resolve().parents[1] / "UltraWide" / "Stitching"
+        include = Path(__file__).resolve().parents[2] / "UltraWide" / "Stitching"
         source = r'''
 #include "UWLinearBlend.hpp"
 #include <cassert>

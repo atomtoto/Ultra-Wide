@@ -33,6 +33,13 @@ struct ProgressiveSweepUpdate: @unchecked Sendable {
 
 protocol SweepAssembling: Sendable {
     func update(sessionID: UUID, plan: CapturePlan, frames: [CapturedFrame]) async throws -> ProgressiveSweepUpdate
+    /// Drops cached decoded sources and preview buffers that can be rebuilt from
+    /// disk. Called when the system reports memory pressure during a capture.
+    func releaseCachedImages() async
+}
+
+extension SweepAssembling {
+    func releaseCachedImages() async { }
 }
 
 /// A serial, bounded registration worker. It reads only durable source files,
@@ -63,6 +70,9 @@ actor ProgressiveSweepAssembler: SweepAssembling {
     private var previewFrameIDs: [UUID] = []
     private var previewImage: CGImage?
     private var previewLinearImage: CIImage?
+    /// Backing storage for `previewLinearImage`. `CIImage(bitmapData:)` does not
+    /// document that it retains the buffer, so the actor keeps it alive itself.
+    private var previewLinearBitmap: Data?
     // Display P3 uses the sRGB transfer curve. Apply exposure to linear light,
     // then let Core Image encode the output preview into Display P3.
     private let imageContext = CIContext(options: [
@@ -74,12 +84,23 @@ actor ProgressiveSweepAssembler: SweepAssembling {
         self.registration = registration
     }
 
+    /// Thumbnails, luminance plans and the preview bitmap are caches: the durable
+    /// JPEGs and the verified transforms remain, so the next update rebuilds them.
+    func releaseCachedImages() {
+        decoded.removeAll()
+        previewPlan = nil
+        previewFrameIDs.removeAll()
+        previewImage = nil
+        previewLinearImage = nil
+        previewLinearBitmap = nil
+    }
+
     func update(sessionID: UUID, plan: CapturePlan, frames: [CapturedFrame]) async throws -> ProgressiveSweepUpdate {
         if self.sessionID != sessionID {
             self.sessionID = sessionID
             views.removeAll(); rejected.removeAll(); failedReferences.removeAll(); insufficientDetail.removeAll()
             decoded.removeAll()
-            previewPlan = nil; previewFrameIDs.removeAll(); previewImage = nil; previewLinearImage = nil
+            previewPlan = nil; previewFrameIDs.removeAll(); previewImage = nil; previewLinearImage = nil; previewLinearBitmap = nil
         }
         let currentIDs = Set(frames.map(\.id))
         views = views.filter { currentIDs.contains($0.key) }
@@ -294,7 +315,7 @@ actor ProgressiveSweepAssembler: SweepAssembling {
 
     private func render(_ aligned: [View], plan: CapturePlan) -> CGImage? {
         guard !aligned.isEmpty else {
-            previewPlan = nil; previewFrameIDs.removeAll(); previewImage = nil; previewLinearImage = nil
+            previewPlan = nil; previewFrameIDs.removeAll(); previewImage = nil; previewLinearImage = nil; previewLinearBitmap = nil
             return nil
         }
         let height = plan.orientation.isPortrait ? 560.0 : 420.0
@@ -352,7 +373,9 @@ actor ProgressiveSweepAssembler: SweepAssembling {
             format: .RGBAh, colorSpace: nil)
         let image = imageContext.createCGImage(flattened, from: canvas, format: .RGBA8,
             colorSpace: CGColorSpace(name: CGColorSpace.displayP3))
-        previewPlan = plan; previewFrameIDs = frameIDs; previewImage = image; previewLinearImage = flattened
+        previewPlan = plan; previewFrameIDs = frameIDs; previewImage = image
+        previewLinearBitmap = bitmap
+        previewLinearImage = flattened
         return image
     }
 }

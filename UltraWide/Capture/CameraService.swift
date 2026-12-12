@@ -261,6 +261,18 @@ final class CameraService: CameraCapturing, @unchecked Sendable {
         }
     }
 
+    /// Returns focus, exposure and white balance to the live preview after a
+    /// sweep failed to start. Without this, the fixed sweep settings keep the
+    /// exposure slider and tap-to-focus inert until the camera is reconfigured.
+    func restorePreviewMetering() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async { [self] in
+                restorePreviewMeteringOnQueue()
+                continuation.resume()
+            }
+        }
+    }
+
     /// Wait for the physical camera to be released before another capture
     /// session tries to acquire it.
     func pauseAndWait() async {
@@ -277,6 +289,12 @@ final class CameraService: CameraCapturing, @unchecked Sendable {
         if session.isRunning { session.stopRunning() }
         videoQueue.sync {}
         frameCache.clear()
+        // A pending still may never deliver its callback once the session stops.
+        // Releasing it here keeps the continuation from hanging and lets the next
+        // single-photo capture pass the `activePhotoDelegate == nil` guard.
+        let pending = activePhotoDelegate
+        activePhotoDelegate = nil
+        pending?.cancelPending()
     }
 
     /// Freeze the measured exposure before retaining the first source image.
@@ -636,9 +654,22 @@ private final class StillPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate 
     private let completion: (Result<Data, Error>) -> Void
     private var photoData: Data?
     private var captureError: Error?
+    private var delivered = false
 
     init(completion: @escaping (Result<Data, Error>) -> Void) {
         self.completion = completion
+    }
+
+    /// The session stopped before AVFoundation reported the capture. Deliver a
+    /// failure so the awaiting continuation resumes instead of hanging forever.
+    func cancelPending() {
+        deliver(.failure(CaptureError.cameraUnavailable))
+    }
+
+    private func deliver(_ result: Result<Data, Error>) {
+        guard !delivered else { return }
+        delivered = true
+        completion(result)
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
@@ -649,9 +680,9 @@ private final class StillPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate 
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
                      error: Error?) {
-        if let error = error ?? captureError { completion(.failure(error)) }
-        else if let photoData { completion(.success(photoData)) }
-        else { completion(.failure(CaptureError.photoDataUnavailable)) }
+        if let error = error ?? captureError { deliver(.failure(error)) }
+        else if let photoData { deliver(.success(photoData)) }
+        else { deliver(.failure(CaptureError.photoDataUnavailable)) }
     }
 }
 

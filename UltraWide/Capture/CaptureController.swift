@@ -221,7 +221,7 @@ final class CaptureController: ObservableObject {
         referencePitchOffset = 0
         do {
             try await ensureCameraPermission()
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             let wideFOV = camera.fieldOfView(for: .wide)
             let lensFOV = camera.fieldOfView(for: lens)
             let desiredZoom: Double
@@ -233,11 +233,11 @@ final class CaptureController: ObservableObject {
             }
             try await camera.configure(lens: lens, orientation: orientation,
                                        zoomFactor: desiredZoom)
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             exposureBias = try await camera.setExposureBias(exposureBias)
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             let aspect = try await camera.videoLandscapeAspectRatio()
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             guard let wideFOV = camera.fieldOfView(for: .wide),
                   let lensFOV = camera.fieldOfView(for: lens),
                   let newPlan = CapturePlan.make(
@@ -259,7 +259,9 @@ final class CaptureController: ObservableObject {
             coverage = tracker?.coverage(viewYaw: 0, viewPitch: 0)
             status = .ready
         } catch {
-            guard generation == lifecycleGeneration else { return }
+            // A newer lifecycle already owns the camera: report the cancellation
+            // so the caller does not clear its error state as if this succeeded.
+            guard generation == lifecycleGeneration else { throw CancellationError() }
             motion.stop()
             camera.pause()
             status = .failed(error.localizedDescription)
@@ -298,10 +300,20 @@ final class CaptureController: ObservableObject {
         // only for a buffer using the new settings; acquisition then runs freely.
         do { try await camera.prepareForSweep() }
         catch {
-            guard generation == lifecycleGeneration, status == .ready else { return }
+            guard generation == lifecycleGeneration, status == .ready else {
+                throw CancellationError()
+            }
             throw error
         }
-        guard generation == lifecycleGeneration, status == .ready else { return }
+        // Focus, exposure and white balance stay fixed for the sweep. Any exit
+        // before the sweep is live must hand them back to the preview.
+        var sweepIsLive = false
+        defer {
+            if !sweepIsLive { Task { await self.camera.restorePreviewMetering() } }
+        }
+        guard generation == lifecycleGeneration, status == .ready else {
+            throw CancellationError()
+        }
         // The tap defines the center, including the pose of its first image.
         // Recenter publishes an explicit zero pose from this same motion sample.
         let tappedCenter = (snapshot?.frames.isEmpty ?? true) ? try motion.recenter() : nil
@@ -350,7 +362,10 @@ final class CaptureController: ObservableObject {
         captureRequested = true
         lastAttemptAt = CACurrentMediaTime()
         _ = await captureCandidate(centerReading, allowLowQuality: completedCount == 0)
-        guard generation == lifecycleGeneration, status == .capturing else { return }
+        guard generation == lifecycleGeneration, status == .capturing else {
+            throw CancellationError()
+        }
+        sweepIsLive = true
     }
 
     /// Ends the sweep manually. The full target might still be incomplete;
@@ -412,9 +427,9 @@ final class CaptureController: ObservableObject {
         latestReading = nil
         do {
             try await ensureCameraPermission()
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             try await camera.configure(lens: saved.plan.lens, orientation: saved.plan.orientation, zoomFactor: 1)
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             let needsCalibration = !motion.isActive || !motion.hasReference
             if needsCalibration {
                 referenceYawOffset = 0
@@ -433,7 +448,7 @@ final class CaptureController: ObservableObject {
                 try Self.reclaimCaptureCapacity(in: repairSnapshot, targetCount: targetCount,
                                               polygonsByFrame: polygons)
             }.value
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             saved = reclaimed.snapshot
             let retiredURLs = reclaimed.retiredURLs
             saved.currentPass = 2
@@ -454,7 +469,7 @@ final class CaptureController: ObservableObject {
             status = needsCalibration ? .recalibrating : .ready
             scheduleAlignment(saved)
         } catch {
-            guard generation == lifecycleGeneration else { return }
+            guard generation == lifecycleGeneration else { throw CancellationError() }
             motion.stop()
             camera.pause()
             status = .failed(error.localizedDescription)
@@ -485,10 +500,10 @@ final class CaptureController: ObservableObject {
         latestReading = nil
         do {
             try await ensureCameraPermission()
-            guard generation == lifecycleGeneration else { return }
+            try ensureCurrent(generation)
             if saved.isPassOpen {
                 try await camera.configure(lens: saved.plan.lens, orientation: saved.plan.orientation, zoomFactor: 1)
-                guard generation == lifecycleGeneration else { return }
+                try ensureCurrent(generation)
                 referenceYawOffset = 0
                 referencePitchOffset = 0
                 try motion.start(orientation: saved.plan.orientation, resetReference: true)
@@ -504,7 +519,7 @@ final class CaptureController: ObservableObject {
             }
             if !saved.frames.isEmpty { scheduleAlignment(saved) }
         } catch {
-            guard generation == lifecycleGeneration else { return }
+            guard generation == lifecycleGeneration else { throw CancellationError() }
             motion.stop()
             camera.pause()
             status = .failed(error.localizedDescription)
@@ -535,6 +550,14 @@ final class CaptureController: ObservableObject {
             throw error
         }
         status = .ready
+    }
+
+    /// The system is short on memory. Cached thumbnails and the progressive
+    /// preview are rebuildable; the durable sources and verified transforms are
+    /// the only state that must survive.
+    func releaseCachedImages() {
+        assemblyPreview = nil
+        Task { await visualAssembler.releaseCachedImages() }
     }
 
     func discard() {
@@ -1083,6 +1106,13 @@ final class CaptureController: ObservableObject {
         alignmentTask = nil
         pendingAlignmentSnapshot = nil
         isVerifyingAlignment = false
+    }
+
+    /// Fails the current call when a lifecycle change (pause, interruption, new
+    /// configuration) made its camera work obsolete. Returning quietly here would
+    /// let the caller clear its error state and show a dead preview.
+    private func ensureCurrent(_ generation: Int) throws {
+        guard generation == lifecycleGeneration else { throw CancellationError() }
     }
 
     private func readingIsFresh(_ reading: MotionReading) -> Bool {

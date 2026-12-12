@@ -11,7 +11,7 @@ class ParallelRenderTests(unittest.TestCase):
     def test_disjoint_pixels_frame_order_worker_bound_and_exceptions(self):
         compiler = shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        include = Path(__file__).resolve().parents[1] / "UltraWide" / "Stitching"
+        include = Path(__file__).resolve().parents[2] / "UltraWide" / "Stitching"
         source = r'''
 #include "UWParallelRender.hpp"
 #include <atomic>

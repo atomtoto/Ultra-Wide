@@ -26,7 +26,7 @@ def generate():
                                (np.arange(height) - height / 2) / focal)
     positions = [(0, 0), (-32, -32), (0, -32), (32, -32),
                  (-32, 0), (32, 0), (-32, 32), (0, 32), (32, 32)]
-    folder = Path(__file__).parent / "Fixtures" / "TiltedSweep"
+    folder = Path(__file__).resolve().parents[1] / "UltraWideTests" / "Fixtures" / "TiltedSweep"
     folder.mkdir(parents=True, exist_ok=True)
     for index, (yaw, pitch) in enumerate(positions):
         roll = math.radians(0 if index == 0 else 15)

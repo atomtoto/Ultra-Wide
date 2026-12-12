@@ -21,7 +21,7 @@ class NativeBlendPlanTests(unittest.TestCase):
         import cv2
 
         self.assertTrue(cv2.__version__.startswith("4.13."))
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         native = (root / "UltraWide/Stitching/UWStitcher.mm").read_text()
         functions = native[native.index("static cv::Mat ProjectionTransform("):native.index("static bool EncodeHEIF(")]
         bounds = native[native.index("static cv::Rect2f Bounds("):native.index("static bool PreparedGeometry(")]

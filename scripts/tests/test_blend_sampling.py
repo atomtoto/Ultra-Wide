@@ -11,7 +11,7 @@ class BlendSamplingTests(unittest.TestCase):
     def test_enlarged_seams_are_continuous_and_respect_stride_and_edges(self):
         compiler = shutil.which("clang++")
         self.assertIsNotNone(compiler, "A C++ compiler is required for the native sampler regression.")
-        include = Path(__file__).resolve().parents[1] / "UltraWide" / "Stitching"
+        include = Path(__file__).resolve().parents[2] / "UltraWide" / "Stitching"
         source = r'''
 #include "UWBlendSampling.hpp"
 #include <cassert>

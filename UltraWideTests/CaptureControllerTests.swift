@@ -7,6 +7,19 @@ import XCTest
 
 @MainActor
 final class CaptureControllerTests: XCTestCase {
+    /// Pausing bumps the lifecycle, so an in-flight sweep reports cancellation
+    /// instead of pretending it started.
+    private func expectCancelled(_ task: Task<Void, Error>,
+                                 file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            try await task.value
+            XCTFail("A cancelled sweep must not report success", file: file, line: line)
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Unexpected error: \(error)", file: file, line: line)
+        }
+    }
+
     func testRejectedPoseDoesNotKeepEncodingWhileOtherViewsRemainAvailable() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -319,7 +332,7 @@ final class CaptureControllerTests: XCTestCase {
         XCTAssertEqual(camera.selectedCount, 2)
         capture.pause()
         camera.unblockEncoder()
-        try await starting.value
+        await expectCancelled(starting)
     }
 
     func testPauseDuringExposurePreparationCannotSelectAnOldCenter() async throws {
@@ -336,7 +349,7 @@ final class CaptureControllerTests: XCTestCase {
         await fulfillment(of: [configuring], timeout: 1)
         capture.pause()
         camera.unblockExposure()
-        try await starting.value
+        await expectCancelled(starting)
         XCTAssertEqual(camera.selectedCount, 0)
         XCTAssertNil(capture.currentSnapshot)
         XCTAssertEqual(capture.status, .idle)
@@ -463,6 +476,28 @@ final class CaptureControllerTests: XCTestCase {
         XCTAssertFalse(capture.orientationNeedsCorrection)
         XCTAssertNil(capture.orientationCorrection)
         capture.pause()
+    }
+
+    func testFailedSweepStartRestoresPreviewMetering() async throws {
+        // An unwritable store fails after the camera froze its sweep settings,
+        // which is the path that used to leave the preview permanently locked.
+        let camera = BufferedTestCamera()
+        camera.unblockExposure()
+        let unwritable = URL(fileURLWithPath: "/dev/null/ultrawide-\(UUID().uuidString)")
+        let capture = makeCaptureController(camera: camera, motion: TestMotionProvider(),
+                                            store: CaptureSessionStore(rootURL: unwritable))
+        try await capture.preparePreview(lens: .wide, target: .half)
+        do {
+            try await capture.beginSweep()
+            XCTFail("A sweep that cannot persist its session must not start")
+        } catch CaptureError.diskWriteFailed { }
+        XCTAssertNil(capture.currentSnapshot)
+        for _ in 0..<100 where camera.restoreMeteringCount == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(camera.restoreMeteringCount, 1,
+                       "A sweep that never started must hand metering back to the preview")
+        capture.discard()
     }
 
     func testManualStopWaitsForVisualRegistrationWithoutBlockingCapture() async throws {
@@ -627,7 +662,9 @@ final class CaptureControllerTests: XCTestCase {
 
         camera.unblockEncoder()
         let finished = try await stopping.value
-        try await starting.value
+        // The stop above may have completed before this task reported; either
+        // outcome leaves the same recorded session.
+        do { try await starting.value } catch is CancellationError { }
         XCTAssertEqual(capture.status, .reviewing)
         XCTAssertFalse(capture.isFinishingSweep)
         XCTAssertFalse(capture.isCenterAnchoring)
@@ -655,7 +692,7 @@ final class CaptureControllerTests: XCTestCase {
         XCTAssertEqual(capture.completedCount, 0)
         XCTAssertEqual(capture.coverage?.fraction, 0)
         camera.unblockEncoder()
-        try await starting.value
+        await expectCancelled(starting)
         XCTAssertEqual(capture.status, .paused)
         XCTAssertTrue(capture.hasRecoverableSession)
         XCTAssertEqual(try store.load().frames.count, 0)
@@ -751,6 +788,8 @@ private final class BufferedTestCamera: CameraCapturing {
         onExposureStarted?()
         if exposureBlocked { await withCheckedContinuation { exposure = $0 } }
     }
+    private(set) var restoreMeteringCount = 0
+    func restorePreviewMetering() async { restoreMeteringCount += 1 }
     func unblockExposure() { exposureBlocked = false; exposure?.resume(); exposure = nil }
     func pause() { }
     func selectVideoFrame(near motionTimestamp: TimeInterval) async throws -> SelectedVideoFrame {

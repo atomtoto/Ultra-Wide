@@ -1,0 +1,4 @@
+# Committed binary dependencies: never diff, merge or renormalise them.
+ThirdParty/OpenCV/opencv2.framework/** -diff -merge -text
+*.a -diff -merge -text
+*.framework/** -diff -merge -text

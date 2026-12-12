@@ -27,10 +27,16 @@ struct UltraWideApp: App {
     private var liveView: some View {
         UltraWideRootView(model: coordinator.ui)
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active {
+                switch phase {
+                case .active:
                     coordinator.ui.send(.prepare)
-                } else {
+                case .background:
                     coordinator.ui.send(.pause)
+                default:
+                    // A banner, the app switcher or a permission alert must not
+                    // interrupt metering or an ongoing sweep. Only leaving for
+                    // another app releases the camera.
+                    break
                 }
             }
     }

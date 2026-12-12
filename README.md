@@ -1,5 +1,7 @@
 # Ultra Wide
 
+Version anglaise : [README.en.md](README.en.md).
+
 Ultra Wide est une application iPhone en SwiftUI qui produit les champs **0,5×, 0,75×, 1×, 1,5× et 2×** avec l’objectif principal physique. Un téléobjectif physique peut aussi être choisi quand l’iPhone en possède un ; les cadrages proposés dépendent de sa focale et de la couverture réalisable. Pour les champs déjà couverts par l’objectif, l’application prend directement une photo native. Pour les champs plus larges, elle compose une image à partir d’un balayage continu.
 
 ## Prise de vue
@@ -21,7 +23,7 @@ Le bouton **engrenage** ouvre les réglages depuis la caméra, l’aperçu du r�
 
 La **grille de cadrage** et le **retour haptique** sont mémorisés entre les lancements. Les vibrations passent par l’API SwiftUI `sensoryFeedback` et respectent ce réglage. La grille est désactivée par défaut ; les vibrations sont activées. Le réglage **Éclairage** est également accessible ici avant une nouvelle capture. Les réglages ne sont pas accessibles pendant le balayage ou l’assemblage.
 
-La section **Image de sortie** propose une **Résolution maximale** de **4, 8, 12, 16, 24 ou 48 MP**, mémorisée entre les lancements, avec **16 MP** par défaut. Elle s’applique aux prochaines photos directes et aux prochains assemblages, pour l’enregistrement dans Photos comme pour le partage. Les photos directes sont réduites après leur éventuel recadrage si elles dépassent ce plafond. Les images plus petites ne sont jamais agrandies. L’assemblage peut produire une résolution inférieure selon le détail des sources et la mémoire disponible ; les résolutions élevées peuvent augmenter son temps de calcul et la taille du fichier. Changer ce choix depuis l’aperçu d’un résultat ne modifie pas le fichier déjà produit.
+La section **Image de sortie** propose une **Résolution maximale** de **4, 8, 12, 16, 24 ou 48 MP**, mémorisée entre les lancements, avec **16 MP** par défaut. Elle s’applique aux prochaines photos directes et aux prochains assemblages, pour l’enregistrement dans Photos comme pour le partage. Les photos directes sont prises à la résolution la plus élevée que leur recadrage peut encore utiliser sous ce plafond, puis réduites si elles le dépassent. Les images plus petites ne sont jamais agrandies. L’assemblage peut produire une résolution inférieure selon le détail des sources et la mémoire disponible ; les résolutions élevées peuvent augmenter son temps de calcul et la taille du fichier. Changer ce choix depuis l’aperçu d’un résultat ne modifie pas le fichier déjà produit.
 
 Les variantes conservent les calques vectoriels Icon Composer. Après une modification de l’icône principale, `python3 scripts/generate_icon_variants.py` régénère les variantes et leurs aperçus avec le moteur d’Icon Composer fourni par Xcode. En Debug, les arguments de lancement `-ui-camera-preview`, `-ui-exposure-preview`, `-ui-sweep-preview`, `-ui-crop-preview`, `-ui-review-preview` et `-ui-settings-preview` affichent chaque écran dans le simulateur sans caméra ; `-ui-landscape` les fait pivoter en paysage.
 
